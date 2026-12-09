@@ -3,6 +3,8 @@
 import React, { useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
+  ArrowDown,
+  ArrowUp,
   Award,
   Briefcase,
   Camera,
@@ -31,6 +33,7 @@ import {
   processProfilePhoto,
   ResumeValidationResult,
 } from "@/lib/resumeValidation";
+import { analyzeBulletImpact, SUGGESTED_POWER_VERBS } from "@/lib/atsQuickScore";
 import { uid } from "@/lib/utils";
 import { api, ApiError } from "@/services/api";
 import { ResumeContent } from "@/types";
@@ -45,6 +48,15 @@ interface LinkedInResumeFormProps {
   onImportLinkedIn?: () => void;
   onLoadSample?: () => void;
   onResetForm?: () => void;
+}
+
+function moveArrayItem<T>(items: T[], idx: number, delta: -1 | 1): T[] {
+  const nextIdx = idx + delta;
+  if (nextIdx < 0 || nextIdx >= items.length) return items;
+  const copy = [...items];
+  const [moved] = copy.splice(idx, 1);
+  copy.splice(nextIdx, 0, moved);
+  return copy;
 }
 
 const QUICK_SKILL_SUGGESTIONS: Record<string, string[]> = {
@@ -742,23 +754,53 @@ export function LinkedInResumeForm({
                   key={exp.id}
                   className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4"
                 >
-                  <div className="mb-3 flex items-center justify-between">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-bold text-[#1D2226]">
                       Experience #{expIdx + 1}
                       {exp.job_title ? ` — ${exp.job_title}` : ""}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onChange({
-                          ...content,
-                          work_experience: content.work_experience.filter((x) => x.id !== exp.id),
-                        })
-                      }
-                      className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold text-rose-600 transition hover:bg-rose-50"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" /> Remove
-                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={expIdx === 0}
+                        onClick={() =>
+                          onChange({
+                            ...content,
+                            work_experience: moveArrayItem(content.work_experience, expIdx, -1),
+                          })
+                        }
+                        title="Move experience up"
+                        className="rounded-lg p-1 text-slate-500 transition hover:bg-slate-200/70 disabled:opacity-30"
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={expIdx === content.work_experience.length - 1}
+                        onClick={() =>
+                          onChange({
+                            ...content,
+                            work_experience: moveArrayItem(content.work_experience, expIdx, 1),
+                          })
+                        }
+                        title="Move experience down"
+                        className="rounded-lg p-1 text-slate-500 transition hover:bg-slate-200/70 disabled:opacity-30"
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChange({
+                            ...content,
+                            work_experience: content.work_experience.filter((x) => x.id !== exp.id),
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold text-rose-600 transition hover:bg-rose-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Remove
+                      </button>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -888,8 +930,10 @@ export function LinkedInResumeForm({
                     <label className="block text-xs font-semibold text-[#1D2226]">
                       Responsibilities &amp; Key Achievements
                     </label>
-                    {exp.bullets.map((b, bIdx) => (
-                      <div key={bIdx} className="space-y-1">
+                    {exp.bullets.map((b, bIdx) => {
+                      const bulletInfo = analyzeBulletImpact(b);
+                      return (
+                      <div key={bIdx} className="space-y-1.5">
                         <div className="flex gap-2">
                           <textarea
                             rows={2}
@@ -926,6 +970,57 @@ export function LinkedInResumeForm({
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </div>
+
+                        {/* Inline Impact & Action Verb Coach */}
+                        {!b.trim() ? (
+                          <div className="flex flex-wrap items-center gap-1 text-[11px]">
+                            <span className="font-medium text-slate-500">Quick verbs:</span>
+                            {SUGGESTED_POWER_VERBS.map((verb) => (
+                              <button
+                                key={verb}
+                                type="button"
+                                onClick={() => {
+                                  const bullets = [...exp.bullets];
+                                  bullets[bIdx] = `${verb} `;
+                                  onChange({
+                                    ...content,
+                                    work_experience: content.work_experience.map((x) =>
+                                      x.id === exp.id ? { ...x, bullets } : x
+                                    ),
+                                  });
+                                }}
+                                className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10.5px] font-medium text-[#0A66C2] transition hover:border-[#0A66C2] hover:bg-[#EDF3F8]"
+                              >
+                                + {verb}
+                              </button>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10.5px]">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`rounded-full px-2 py-0.5 font-semibold ${
+                                  bulletInfo.hasMetric
+                                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                    : "bg-amber-50 text-amber-700 border border-amber-200"
+                                }`}
+                              >
+                                {bulletInfo.hasMetric ? "Quantified ✓" : "Tip: add %, $, or scale"}
+                              </span>
+                              {bulletInfo.startsWithStrongVerb ? (
+                                <span className="rounded-full border border-blue-200 bg-[#EDF3F8] px-2 py-0.5 font-semibold text-[#0A66C2]">
+                                  Strong verb ✓
+                                </span>
+                              ) : bulletInfo.hasWeakPhrase ? (
+                                <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 font-semibold text-amber-800">
+                                  Avoid &ldquo;{bulletInfo.hasWeakPhrase}&rdquo;
+                                </span>
+                              ) : null}
+                            </div>
+                            <span className="text-slate-400">{bulletInfo.wordCount} words</span>
+                          </div>
+                        )}
+
                         {enableAI && (
                           <div className="flex flex-wrap gap-1.5">
                             {(
@@ -958,7 +1053,8 @@ export function LinkedInResumeForm({
                           </div>
                         )}
                       </div>
-                    ))}
+                      );
+                    })}
                     <button
                       type="button"
                       onClick={() =>
@@ -1039,23 +1135,53 @@ export function LinkedInResumeForm({
                   key={edu.id}
                   className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4"
                 >
-                  <div className="mb-3 flex items-center justify-between">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-bold text-[#1D2226]">
                       Education #{eduIdx + 1}
                       {edu.degree ? ` — ${edu.degree}` : ""}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onChange({
-                          ...content,
-                          education: content.education.filter((x) => x.id !== edu.id),
-                        })
-                      }
-                      className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold text-rose-600 transition hover:bg-rose-50"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" /> Remove
-                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={eduIdx === 0}
+                        onClick={() =>
+                          onChange({
+                            ...content,
+                            education: moveArrayItem(content.education, eduIdx, -1),
+                          })
+                        }
+                        title="Move education up"
+                        className="rounded-lg p-1 text-slate-500 transition hover:bg-slate-200/70 disabled:opacity-30"
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={eduIdx === content.education.length - 1}
+                        onClick={() =>
+                          onChange({
+                            ...content,
+                            education: moveArrayItem(content.education, eduIdx, 1),
+                          })
+                        }
+                        title="Move education down"
+                        className="rounded-lg p-1 text-slate-500 transition hover:bg-slate-200/70 disabled:opacity-30"
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChange({
+                            ...content,
+                            education: content.education.filter((x) => x.id !== edu.id),
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold text-rose-600 transition hover:bg-rose-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Remove
+                      </button>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1403,23 +1529,53 @@ export function LinkedInResumeForm({
                   key={proj.id}
                   className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4"
                 >
-                  <div className="mb-3 flex items-center justify-between">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-bold text-[#1D2226]">
                       Project #{projIdx + 1}
                       {proj.name ? ` — ${proj.name}` : ""}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onChange({
-                          ...content,
-                          projects: content.projects.filter((x) => x.id !== proj.id),
-                        })
-                      }
-                      className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold text-rose-600 transition hover:bg-rose-50"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" /> Remove
-                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={projIdx === 0}
+                        onClick={() =>
+                          onChange({
+                            ...content,
+                            projects: moveArrayItem(content.projects, projIdx, -1),
+                          })
+                        }
+                        title="Move project up"
+                        className="rounded-lg p-1 text-slate-500 transition hover:bg-slate-200/70 disabled:opacity-30"
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={projIdx === content.projects.length - 1}
+                        onClick={() =>
+                          onChange({
+                            ...content,
+                            projects: moveArrayItem(content.projects, projIdx, 1),
+                          })
+                        }
+                        title="Move project down"
+                        className="rounded-lg p-1 text-slate-500 transition hover:bg-slate-200/70 disabled:opacity-30"
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChange({
+                            ...content,
+                            projects: content.projects.filter((x) => x.id !== proj.id),
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold text-rose-600 transition hover:bg-rose-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Remove
+                      </button>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

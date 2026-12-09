@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 from typing import List, Literal, Optional
 import uuid
@@ -111,6 +112,23 @@ class AdditionalInfo(BaseModel):
     custom_notes: str = ""
 
 
+class ResumeDesignConfig(BaseModel):
+    accent_color: str = ""
+    font_family: Literal["default", "sans", "serif"] = "default"
+    density: Literal["compact", "standard", "relaxed"] = "standard"
+    show_photo: bool = True
+    photo_shape: Literal["circle", "rounded"] = "circle"
+    hidden_sections: List[str] = Field(default_factory=list)
+
+    @field_validator("accent_color", mode="before")
+    @classmethod
+    def _validate_accent_hex(cls, v: object) -> str:
+        s = str(v or "").strip()
+        if not s:
+            return ""
+        return s if re.match(r"^#[0-9A-Fa-f]{6}$", s) else ""
+
+
 class ResumeContent(BaseModel):
     personal_info: PersonalInfo = Field(default_factory=PersonalInfo)
     professional_summary: str = ""
@@ -122,6 +140,7 @@ class ResumeContent(BaseModel):
     achievements: List[AchievementItem] = Field(default_factory=list)
     languages: List[LanguageItem] = Field(default_factory=list)
     additional_info: AdditionalInfo = Field(default_factory=AdditionalInfo)
+    design: ResumeDesignConfig = Field(default_factory=ResumeDesignConfig)
 
 
 class ResumeCreate(BaseModel):

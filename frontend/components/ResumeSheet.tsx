@@ -131,6 +131,12 @@ export function ResumeSheet({
   sectionOrder = DEFAULT_SECTION_ORDER,
 }: ResumeSheetProps) {
   const baseStyle = STYLES[templateId] || STYLES["modern-professional"];
+  const design = content.design;
+  const customAccent =
+    !atsSafeMode && design?.accent_color && /^#[0-9A-Fa-f]{6}$/.test(design.accent_color)
+      ? design.accent_color
+      : "";
+
   const style: TemplateVisualStyle = atsSafeMode
     ? {
         primary: "#0F172A",
@@ -142,10 +148,36 @@ export function ResumeSheet({
         pillSkills: false,
         leftAccentBar: false,
       }
+    : customAccent
+    ? {
+        ...baseStyle,
+        primary: baseStyle.headerBand ? customAccent : baseStyle.primary,
+        accent: customAccent,
+      }
     : baseStyle;
 
+  const useSerif = atsSafeMode
+    ? false
+    : design?.font_family === "serif"
+    ? true
+    : design?.font_family === "sans"
+    ? false
+    : style.serif;
+
+  const density = atsSafeMode ? "standard" : design?.density || "standard";
+  const hiddenSet = new Set<SectionKey>(design?.hidden_sections || []);
+  const visibleSections = sectionOrder.filter((k) => !hiddenSet.has(k));
+
+  const paddingX = density === "compact" ? "px-7" : density === "relaxed" ? "px-10" : "px-9";
+  const headingMargin =
+    density === "compact" ? "mb-1.5 mt-3" : density === "relaxed" ? "mb-2.5 mt-5" : "mb-2 mt-4";
+  const itemSpacing =
+    density === "compact" ? "space-y-2" : density === "relaxed" ? "space-y-4" : "space-y-3";
+  const bodyLeading = density === "compact" ? "leading-snug" : "leading-relaxed";
+
   const p = content.personal_info;
-  const showPhoto = Boolean(p.profile_photo && !atsSafeMode);
+  const showPhoto = Boolean(p.profile_photo && !atsSafeMode && design?.show_photo !== false);
+  const photoShapeClass = design?.photo_shape === "rounded" ? "rounded-xl" : "rounded-full";
 
   const basicContacts = [p.email, p.phone, p.location].filter(Boolean);
   const socialLinks = [
@@ -159,7 +191,7 @@ export function ResumeSheet({
     paperSize === "A4" ? "min-h-[1060px] w-full max-w-[794px]" : "min-h-[1000px] w-full max-w-[816px]";
 
   const renderSectionHeading = (key: SectionKey) => (
-    <div className="mb-2 mt-4 flex items-center gap-2 border-b border-slate-200 pb-1">
+    <div className={`${headingMargin} flex items-center gap-2 border-b border-slate-200 pb-1`}>
       {style.leftAccentBar && (
         <span
           className="inline-block h-3.5 w-1 rounded-full"
@@ -184,7 +216,7 @@ export function ResumeSheet({
         return (
           <section key={key}>
             {renderSectionHeading(key)}
-            <p className="whitespace-pre-line text-[12px] leading-relaxed text-slate-800">
+            <p className={`whitespace-pre-line text-[12px] ${bodyLeading} text-slate-800`}>
               {content.professional_summary}
             </p>
           </section>
@@ -197,7 +229,7 @@ export function ResumeSheet({
         return (
           <section key={key}>
             {renderSectionHeading(key)}
-            <div className="space-y-3">
+            <div className={itemSpacing}>
               {items.map((exp) => {
                 const dates = `${exp.start_date} - ${exp.is_current ? "Present" : exp.end_date}`.replace(
                   /^ - | - $/g,
@@ -217,7 +249,7 @@ export function ResumeSheet({
                       </div>
                     </div>
                     {exp.bullets?.some((b) => b.trim()) && (
-                      <ul className="mt-1 list-disc space-y-1 pl-4 text-[11.8px] leading-relaxed text-slate-800">
+                      <ul className={`mt-1 list-disc space-y-1 pl-4 text-[11.8px] ${bodyLeading} text-slate-800`}>
                         {exp.bullets
                           .filter((b) => b.trim())
                           .map((bullet, idx) => (
@@ -451,15 +483,17 @@ export function ResumeSheet({
   return (
     <div
       className={`print-only-sheet mx-auto overflow-hidden rounded-sm bg-white text-slate-900 shadow-lg ring-1 ring-slate-200 ${aspectClass} ${
-        style.serif ? "font-serif" : "font-sans"
+        useSerif ? "font-serif" : "font-sans"
       }`}
     >
       {/* Top Header */}
       {style.headerBand ? (
         <div
-          className="px-9 py-6 text-white"
+          className={`${paddingX} ${density === "compact" ? "py-4" : density === "relaxed" ? "py-7" : "py-6"} text-white`}
           style={{
-            background: `linear-gradient(135deg, #004182 0%, ${style.primary} 100%)`,
+            background: customAccent
+              ? `linear-gradient(135deg, ${customAccent} 0%, #0F172A 140%)`
+              : `linear-gradient(135deg, #004182 0%, ${style.primary} 100%)`,
           }}
         >
           <div className="flex flex-wrap items-center gap-5">
@@ -468,7 +502,7 @@ export function ResumeSheet({
               <img
                 src={p.profile_photo}
                 alt={p.full_name || "Profile"}
-                className="h-20 w-20 shrink-0 rounded-full border-2 border-white/80 object-cover shadow-md"
+                className={`h-20 w-20 shrink-0 ${photoShapeClass} border-2 border-white/80 object-cover shadow-md`}
               />
             )}
             <div className="min-w-0 flex-1">
@@ -500,7 +534,11 @@ export function ResumeSheet({
           </div>
         </div>
       ) : (
-        <div className={`px-9 pb-3 pt-8 ${style.centeredHeader ? "text-center" : "text-left"}`}>
+        <div
+          className={`${paddingX} ${density === "compact" ? "pb-2 pt-5" : density === "relaxed" ? "pb-4 pt-9" : "pb-3 pt-8"} ${
+            style.centeredHeader ? "text-center" : "text-left"
+          }`}
+        >
           <div
             className={`flex items-center gap-5 ${
               style.centeredHeader ? "flex-col text-center" : "flex-row"
@@ -511,7 +549,7 @@ export function ResumeSheet({
               <img
                 src={p.profile_photo}
                 alt={p.full_name || "Profile"}
-                className="h-20 w-20 shrink-0 rounded-full border-2 object-cover shadow-xs"
+                className={`h-20 w-20 shrink-0 ${photoShapeClass} border-2 object-cover shadow-xs`}
                 style={{ borderColor: style.accent }}
               />
             )}
@@ -556,18 +594,18 @@ export function ResumeSheet({
       )}
 
       {/* Body Sections */}
-      <div className="px-9 pb-9 pt-1">
+      <div className={`${paddingX} ${density === "compact" ? "pb-6 pt-0.5" : density === "relaxed" ? "pb-10 pt-2" : "pb-9 pt-1"}`}>
         {style.twoColumnVisual && !atsSafeMode ? (
           <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
             <div className="md:col-span-2">
-              {sectionOrder
+              {visibleSections
                 .filter((k) =>
                   ["professional_summary", "work_experience", "projects", "achievements"].includes(k)
                 )
                 .map((k) => renderSection(k))}
             </div>
             <div className="border-t border-slate-200 pt-2 md:border-l md:border-t-0 md:pl-5 md:pt-0">
-              {sectionOrder
+              {visibleSections
                 .filter((k) =>
                   [
                     "technical_skills",
@@ -581,7 +619,7 @@ export function ResumeSheet({
             </div>
           </div>
         ) : (
-          <div>{sectionOrder.map((k) => renderSection(k))}</div>
+          <div>{visibleSections.map((k) => renderSection(k))}</div>
         )}
       </div>
     </div>

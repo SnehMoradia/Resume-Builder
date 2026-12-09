@@ -7,31 +7,44 @@ import {
   AlertTriangle,
   CheckCircle2,
   CloudUpload,
-  Download,
   Eye,
   FileText,
   Layers,
   Loader2,
+  Palette,
   PenLine,
-  Printer,
+  Redo2,
   ShieldCheck,
+  Target,
+  Undo2,
   ZoomIn,
 } from "lucide-react";
 import { SAMPLE_PREVIEW_RESUME } from "@/components/SampleResumeData";
 import { ScaledResumePreview } from "@/components/ScaledResumePreview";
+import { DesignCustomizeModal } from "@/features/builder/DesignCustomizeModal";
+import { ExportMenuButton } from "@/features/builder/ExportMenuButton";
 import {
   LinkedInImportModal,
   mergeImportedResumeContent,
 } from "@/features/builder/LinkedInImportModal";
 import { LinkedInResumeForm } from "@/features/builder/LinkedInResumeForm";
+import { QuickATSDrawer } from "@/features/builder/QuickATSDrawer";
 import { useAuth } from "@/hooks/useAuth";
+import { analyzeQuickATS } from "@/lib/atsQuickScore";
 import {
   createDefaultLocalDraft,
   loadLocalDraft,
   LocalResumeDraft,
   saveLocalDraft,
 } from "@/lib/localDraft";
+import {
+  appendSkillToContent,
+  buildPlainTextResume,
+  downloadJsonBackup,
+  parseJsonBackup,
+} from "@/lib/resumeExport";
 import { validateResumeContent } from "@/lib/resumeValidation";
+import { DEFAULT_RESUME_DESIGN } from "@/lib/utils";
 import { api, ApiError } from "@/services/api";
 import { DEFAULT_SECTION_ORDER, PaperSize, ResumeContent, TemplateMeta } from "@/types";
 
@@ -140,6 +153,11 @@ export function ResumeStudio() {
   const [pdfBusy, setPdfBusy] = useState(false);
   const [cloudBusy, setCloudBusy] = useState(false);
   const [linkedInOpen, setLinkedInOpen] = useState(false);
+  const [designOpen, setDesignOpen] = useState(false);
+  const [atsOpen, setAtsOpen] = useState(false);
+  const [jobDescription, setJobDescription] = useState("");
+  const [undoStack, setUndoStack] = useState<LocalResumeDraft[]>([]);
+  const [redoStack, setRedoStack] = useState<LocalResumeDraft[]>([]);
   const [notice, setNotice] = useState<{
     type: "info" | "warning" | "error";
     text: string;
@@ -147,6 +165,12 @@ export function ResumeStudio() {
   } | null>(null);
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const draftRef = useRef<LocalResumeDraft>(draft);
+  const lastSnapshotAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
 
   useEffect(() => {
     const existing = loadLocalDraft();
@@ -210,40 +234,106 @@ export function ResumeStudio() {
     };
   }, []);
 
-  const updateDraft = (patch: Partial<LocalResumeDraft>) => {
-    setDraft((prev) => {
+  const updateDraft = useCallback(
+    (patch: Partial<LocalResumeDraft>, forceSnapshot = false) => {
+      const prev = draftRef.current;
+      const now = Date.now();
+      if (forceSnapshot || now - lastSnapshotAtRef.current > 650) {
+        setUndoStack((stack) => [...stack.slice(-29), prev]);
+        lastSnapshotAtRef.current = now;
+      }
+      setRedoStack([]);
       const next = { ...prev, ...patch };
+      draftRef.current = next;
+      setDraft(next);
       persistDraft(next);
-      return next;
+    },
+    [persistDraft]
+  );
+
+  const handleUndo = useCallback(() => {
+    setUndoStack((stack) => {
+      if (!stack.length) return stack;
+      const previous = stack[stack.length - 1];
+      setRedoStack((r) => [...r.slice(-29), draftRef.current]);
+      draftRef.current = previous;
+      setDraft(previous);
+      persistDraft(previous);
+      return stack.slice(0, -1);
     });
-  };
+  }, [persistDraft]);
+
+  const handleRedo = useCallback(() => {
+    setRedoStack((stack) => {
+      if (!stack.length) return stack;
+      const nextDraft = stack[stack.length - 1];
+      setUndoStack((u) => [...u.slice(-29), draftRef.current]);
+      draftRef.current = nextDraft;
+      setDraft(nextDraft);
+      persistDraft(nextDraft);
+      return stack.slice(0, -1);
+    });
+  }, [persistDraft]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea" || target?.isContentEditable) return;
+
+      if (e.key.toLowerCase() === "z" && !e.shiftKey) {
+        e.preventDefault();
+        handleUndo();
+      } else if (e.key.toLowerCase() === "y" || (e.key.toLowerCase() === "z" && e.shiftKey)) {
+        e.preventDefault();
+        handleRedo();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleUndo, handleRedo]);
 
   const handleContentChange = (content: ResumeContent) => {
     updateDraft({ content });
   };
 
   const validation = useMemo(() => validateResumeContent(draft.content), [draft.content]);
+  const quickAts = useMemo(
+    () =>
+      analyzeQuickATS(
+        draft.content,
+        draft.target_role || draft.content.personal_info.target_title,
+        jobDescription
+      ),
+    [draft.content, draft.target_role, jobDescription]
+  );
 
-  const handleDownloadPdf = async () => {
+  const ensureReadyForExport = (): boolean => {
     setNotice(null);
-    if (!validation.isDownloadReady) {
-      setShowErrors(true);
-      setNotice({
-        type: "error",
-        text: "Please complete required fields (Full Name & valid Email) and fix highlighted inputs before downloading.",
-      });
-      const firstErrKey = Object.keys(validation.fieldErrors)[0];
-      if (firstErrKey) {
-        const sec = firstErrKey.split(".")[0];
-        const targetId =
-          sec === "personal_info" &&
-          ["linkedin", "github", "portfolio", "website"].some((s) => firstErrKey.endsWith(s))
-            ? "resume-section-social_links"
-            : `resume-section-${sec === "technical_skills" ? "skills" : sec}`;
-        document.getElementById(targetId)?.scrollIntoView({ behavior: "smooth", block: "start" });
-      }
-      return;
+    if (validation.isDownloadReady) return true;
+    setShowErrors(true);
+    setNotice({
+      type: "error",
+      text: "Please complete required fields (Full Name & valid Email) and fix highlighted inputs before downloading.",
+    });
+    const firstErrKey = Object.keys(validation.fieldErrors)[0];
+    if (firstErrKey) {
+      const sec = firstErrKey.split(".")[0];
+      const targetId =
+        sec === "personal_info" &&
+        ["linkedin", "github", "portfolio", "website"].some((s) => firstErrKey.endsWith(s))
+          ? "resume-section-social_links"
+          : `resume-section-${sec === "technical_skills" ? "skills" : sec}`;
+      document.getElementById(targetId)?.scrollIntoView({ behavior: "smooth", block: "start" });
     }
+    return false;
+  };
+
+  const handleDownloadPdf = async (atsSafeOverride?: boolean) => {
+    if (!ensureReadyForExport()) return;
+    const effectiveAts =
+      typeof atsSafeOverride === "boolean" ? atsSafeOverride : draft.ats_safe_mode;
 
     setPdfBusy(true);
     try {
@@ -251,13 +341,15 @@ export function ResumeStudio() {
         title: draft.title,
         template_id: draft.template_id,
         paper_size: draft.paper_size,
-        ats_safe_mode: draft.ats_safe_mode,
+        ats_safe_mode: effectiveAts,
         section_order: draft.section_order || DEFAULT_SECTION_ORDER,
         content: draft.content,
       });
       setNotice({
         type: "info",
-        text: "PDF resume downloaded successfully!",
+        text: effectiveAts
+          ? "ATS-Safe PDF resume downloaded successfully!"
+          : "PDF resume downloaded successfully!",
       });
     } catch {
       // Seamless fallback to native browser print-to-PDF if API server is unavailable
@@ -268,6 +360,81 @@ export function ResumeStudio() {
       setTimeout(() => window.print(), 150);
     } finally {
       setPdfBusy(false);
+    }
+  };
+
+  const handleDownloadDocx = async () => {
+    if (!ensureReadyForExport()) return;
+    setPdfBusy(true);
+    try {
+      await api.exportStatelessDocx({
+        title: draft.title,
+        template_id: draft.template_id,
+        paper_size: draft.paper_size,
+        ats_safe_mode: draft.ats_safe_mode,
+        section_order: draft.section_order || DEFAULT_SECTION_ORDER,
+        content: draft.content,
+      });
+      setNotice({ type: "info", text: "Word (.docx) resume downloaded successfully!" });
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: err instanceof ApiError ? err.message : "Could not export DOCX right now.",
+      });
+    } finally {
+      setPdfBusy(false);
+    }
+  };
+
+  const handleCopyPlainText = async () => {
+    try {
+      const text = buildPlainTextResume(draft.content, draft.section_order);
+      await navigator.clipboard.writeText(text);
+      setNotice({ type: "info", text: "ATS plain-text resume copied to clipboard!" });
+    } catch {
+      setNotice({ type: "error", text: "Clipboard copy failed. Please allow clipboard access." });
+    }
+  };
+
+  const handleExportJson = () => {
+    downloadJsonBackup(draft.title, {
+      title: draft.title,
+      target_role: draft.target_role,
+      template_id: draft.template_id,
+      paper_size: draft.paper_size,
+      ats_safe_mode: draft.ats_safe_mode,
+      section_order: draft.section_order,
+      content: draft.content,
+    });
+    setNotice({ type: "info", text: "Resume JSON backup exported." });
+  };
+
+  const handleImportJsonFile = async (file: File) => {
+    try {
+      const raw = await file.text();
+      const restored = parseJsonBackup(raw);
+      setShowErrors(false);
+      updateDraft(
+        {
+          title: restored.title || draft.title,
+          target_role: restored.target_role ?? draft.target_role,
+          template_id: restored.template_id || draft.template_id,
+          paper_size: restored.paper_size || draft.paper_size,
+          ats_safe_mode:
+            typeof restored.ats_safe_mode === "boolean"
+              ? restored.ats_safe_mode
+              : draft.ats_safe_mode,
+          section_order: restored.section_order || draft.section_order,
+          content: restored.content,
+        },
+        true
+      );
+      setNotice({ type: "info", text: `Restored resume backup from ${file.name}.` });
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: err instanceof Error ? err.message : "Could not read JSON backup.",
+      });
     }
   };
 
@@ -380,9 +547,56 @@ export function ResumeStudio() {
               <option value="Letter">US Letter</option>
             </select>
 
+            <div className="flex items-center rounded-full border border-slate-300 bg-white p-0.5">
+              <button
+                type="button"
+                onClick={handleUndo}
+                disabled={undoStack.length === 0}
+                title="Undo last change"
+                className="rounded-full p-1.5 text-slate-600 transition hover:bg-slate-100 disabled:opacity-30"
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={handleRedo}
+                disabled={redoStack.length === 0}
+                title="Redo change"
+                className="rounded-full p-1.5 text-slate-600 transition hover:bg-slate-100 disabled:opacity-30"
+              >
+                <Redo2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
             <button
               type="button"
-              onClick={() => updateDraft({ ats_safe_mode: !draft.ats_safe_mode })}
+              onClick={() => setDesignOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#1D2226] transition hover:bg-slate-50"
+              title="Customize accent colors, font, spacing, and section order"
+            >
+              <Palette className="h-3.5 w-3.5 text-[#0A66C2]" />
+              Design
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAtsOpen(true)}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                quickAts.score >= 80
+                  ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                  : quickAts.score >= 60
+                  ? "border-[#C6DDF5] bg-[#EDF3F8] text-[#0A66C2] hover:bg-blue-100"
+                  : "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
+              }`}
+              title="Open Live ATS Readiness & JD Matcher"
+            >
+              <Target className="h-3.5 w-3.5" />
+              ATS {quickAts.score}%
+            </button>
+
+            <button
+              type="button"
+              onClick={() => updateDraft({ ats_safe_mode: !draft.ats_safe_mode }, true)}
               className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
                 draft.ats_safe_mode
                   ? "border-emerald-300 bg-emerald-50 text-emerald-800"
@@ -415,29 +629,15 @@ export function ResumeStudio() {
               {cloudBusy ? "Saving..." : user ? "Save to Account" : "Cloud Sync"}
             </button>
 
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="hidden items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-[#1D2226] transition hover:bg-slate-50 md:inline-flex"
-              title="Print or save via browser"
-            >
-              <Printer className="h-3.5 w-3.5 text-[#5E6B77]" />
-              Print
-            </button>
-
-            <button
-              type="button"
-              onClick={handleDownloadPdf}
-              disabled={pdfBusy}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#0A66C2] px-4 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#004182] disabled:opacity-60"
-            >
-              {pdfBusy ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Download className="h-3.5 w-3.5" />
-              )}
-              {pdfBusy ? "Generating PDF..." : "Download PDF"}
-            </button>
+            <ExportMenuButton
+              busy={pdfBusy}
+              onDownloadPdf={handleDownloadPdf}
+              onDownloadDocx={handleDownloadDocx}
+              onCopyPlainText={handleCopyPlainText}
+              onExportJson={handleExportJson}
+              onImportJsonFile={handleImportJsonFile}
+              onPrint={() => window.print()}
+            />
           </div>
         </div>
 
@@ -542,7 +742,7 @@ export function ResumeStudio() {
                 <span className="text-xs font-bold text-[#1D2226]">Live Resume Preview</span>
                 <span className="rounded-full bg-[#F4F2EE] px-2 py-0.5 text-[11px] font-medium text-[#5E6B77]">
                   {templates.find((t) => t.id === draft.template_id)?.name || draft.template_id} •{" "}
-                  {draft.paper_size}
+                  {draft.paper_size} • {quickAts.stats.wordCount}w (~{quickAts.stats.estimatedPages}p)
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
@@ -589,13 +789,16 @@ export function ResumeStudio() {
         onClose={() => setLinkedInOpen(false)}
         onApply={(nextContent, summaryMsg, importStatus) => {
           setShowErrors(false);
-          updateDraft({
-            title: nextContent.personal_info.full_name
-              ? `${nextContent.personal_info.full_name} — Resume`
-              : draft.title,
-            target_role: nextContent.personal_info.target_title || draft.target_role,
-            content: nextContent,
-          });
+          updateDraft(
+            {
+              title: nextContent.personal_info.full_name
+                ? `${nextContent.personal_info.full_name} — Resume`
+                : draft.title,
+              target_role: nextContent.personal_info.target_title || draft.target_role,
+              content: nextContent,
+            },
+            true
+          );
           setNotice({
             type: importStatus === "authwall_blocked" ? "warning" : "info",
             text:
@@ -605,6 +808,32 @@ export function ResumeStudio() {
             reopenLinkedIn: importStatus === "authwall_blocked",
           });
         }}
+      />
+
+      <DesignCustomizeModal
+        open={designOpen}
+        design={draft.content.design || DEFAULT_RESUME_DESIGN}
+        sectionOrder={draft.section_order || DEFAULT_SECTION_ORDER}
+        atsSafeMode={draft.ats_safe_mode}
+        hasProfilePhoto={Boolean(draft.content.personal_info.profile_photo)}
+        onChangeDesign={(updatedDesign) =>
+          updateDraft({ content: { ...draft.content, design: updatedDesign } }, true)
+        }
+        onChangeSectionOrder={(order) => updateDraft({ section_order: order }, true)}
+        onClose={() => setDesignOpen(false)}
+      />
+
+      <QuickATSDrawer
+        open={atsOpen}
+        content={draft.content}
+        targetRole={draft.target_role}
+        jobDescription={jobDescription}
+        onChangeJobDescription={setJobDescription}
+        onAddSkill={(skill) => {
+          updateDraft({ content: appendSkillToContent(draft.content, skill) }, true);
+          setNotice({ type: "info", text: `Added "${skill}" to Technical Skills.` });
+        }}
+        onClose={() => setAtsOpen(false)}
       />
     </div>
   );

@@ -71,6 +71,17 @@ export function loadLocalDraft(): LocalResumeDraft | null {
           ...base.content.additional_info,
           ...(parsed.content.additional_info || {}),
         },
+        design: {
+          ...(base.content.design || {
+            accent_color: "",
+            font_family: "default",
+            density: "standard",
+            show_photo: true,
+            photo_shape: "circle",
+            hidden_sections: [],
+          }),
+          ...(parsed.content.design || {}),
+        },
       }),
       updated_at: parsed.updated_at || new Date().toISOString(),
     };

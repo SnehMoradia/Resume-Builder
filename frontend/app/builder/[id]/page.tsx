@@ -7,28 +7,38 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
-  Download,
   Eye,
-  FileText,
   History,
   ListOrdered,
   Loader2,
+  Palette,
   PenLine,
-  Printer,
   ScanSearch,
   ShieldCheck,
   Sparkles,
+  Target,
   X,
 } from "lucide-react";
 import { ScaledResumePreview } from "@/components/ScaledResumePreview";
 import { AIAssistantDrawer } from "@/features/builder/AIAssistantDrawer";
+import { DesignCustomizeModal } from "@/features/builder/DesignCustomizeModal";
+import { ExportMenuButton } from "@/features/builder/ExportMenuButton";
 import { LinkedInImportModal } from "@/features/builder/LinkedInImportModal";
 import { LinkedInResumeForm } from "@/features/builder/LinkedInResumeForm";
+import { QuickATSDrawer } from "@/features/builder/QuickATSDrawer";
 import { SectionOrderPanel } from "@/features/builder/SectionOrderPanel";
 import { VersionHistoryModal } from "@/features/builder/VersionHistoryModal";
 import { useAuth } from "@/hooks/useAuth";
+import { analyzeQuickATS } from "@/lib/atsQuickScore";
 import { ensureDefaultSkillCategories } from "@/lib/localDraft";
+import {
+  appendSkillToContent,
+  buildPlainTextResume,
+  downloadJsonBackup,
+  parseJsonBackup,
+} from "@/lib/resumeExport";
 import { validateResumeContent } from "@/lib/resumeValidation";
+import { DEFAULT_RESUME_DESIGN } from "@/lib/utils";
 import { api, ApiError } from "@/services/api";
 import {
   DEFAULT_SECTION_ORDER,
@@ -57,6 +67,9 @@ export default function ResumeBuilderPage({
   const [aiOpen, setAiOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [orderOpen, setOrderOpen] = useState(false);
+  const [designOpen, setDesignOpen] = useState(false);
+  const [atsOpen, setAtsOpen] = useState(false);
+  const [jobDescription, setJobDescription] = useState("");
   const [linkedInOpen, setLinkedInOpen] = useState(false);
   const [mobileView, setMobileView] = useState<"editor" | "preview">("editor");
   const [zoomMode, setZoomMode] = useState<"fit" | "75" | "100">("fit");
@@ -137,7 +150,19 @@ export default function ResumeBuilderPage({
     [resume]
   );
 
-  const handleExportPdf = async () => {
+  const quickAts = useMemo(
+    () =>
+      resume
+        ? analyzeQuickATS(
+            resume.content,
+            resume.target_role || resume.content.personal_info.target_title,
+            jobDescription
+          )
+        : null,
+    [resume, jobDescription]
+  );
+
+  const handleExportPdf = async (atsSafeOverride?: boolean) => {
     if (!resume || !validation) return;
     setValidationNotice("");
     if (!validation.isDownloadReady) {
@@ -147,16 +172,74 @@ export default function ResumeBuilderPage({
       );
       return;
     }
+    const effectiveAts =
+      typeof atsSafeOverride === "boolean" ? atsSafeOverride : resume.ats_safe_mode;
     try {
-      await api.downloadPdf(resume.id, resume.ats_safe_mode, resume.paper_size, resume.title);
+      await api.downloadPdf(resume.id, effectiveAts, resume.paper_size, resume.title);
     } catch {
       window.print();
     }
   };
 
   const handleExportDocx = async () => {
-    if (!resume) return;
+    if (!resume || !validation) return;
+    if (!validation.isDownloadReady) {
+      setShowErrors(true);
+      setValidationNotice(
+        "Please fill required fields (Full Name & valid Email) and fix highlighted fields before downloading."
+      );
+      return;
+    }
     await api.downloadDocx(resume.id, resume.ats_safe_mode, resume.paper_size, resume.title);
+  };
+
+  const handleCopyPlainText = async () => {
+    if (!resume) return;
+    try {
+      const text = buildPlainTextResume(resume.content, resume.section_order);
+      await navigator.clipboard.writeText(text);
+    } catch {
+      setValidationNotice("Clipboard copy failed. Please allow browser clipboard access.");
+    }
+  };
+
+  const handleExportJson = () => {
+    if (!resume) return;
+    downloadJsonBackup(resume.title, {
+      title: resume.title,
+      target_role: resume.target_role,
+      template_id: resume.template_id,
+      paper_size: resume.paper_size,
+      ats_safe_mode: resume.ats_safe_mode,
+      section_order: resume.section_order,
+      content: resume.content,
+    });
+  };
+
+  const handleImportJsonFile = async (file: File) => {
+    if (!resume) return;
+    try {
+      const raw = await file.text();
+      const restored = parseJsonBackup(raw);
+      setShowErrors(false);
+      setValidationNotice("");
+      updateResumeState({
+        title: (restored.title || resume.title).slice(0, 200),
+        target_role: (restored.target_role ?? resume.target_role ?? "").slice(0, 160),
+        template_id: restored.template_id || resume.template_id,
+        paper_size: restored.paper_size || resume.paper_size,
+        ats_safe_mode:
+          typeof restored.ats_safe_mode === "boolean"
+            ? restored.ats_safe_mode
+            : resume.ats_safe_mode,
+        section_order: restored.section_order || resume.section_order,
+        content: restored.content,
+      });
+    } catch (err) {
+      setValidationNotice(
+        err instanceof Error ? err.message : "Could not restore resume JSON backup."
+      );
+    }
   };
 
   if (authLoading || loading) {
@@ -256,6 +339,14 @@ export default function ResumeBuilderPage({
 
             <button
               type="button"
+              onClick={() => setDesignOpen(true)}
+              className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#1D2226] hover:bg-slate-50"
+            >
+              <Palette className="h-3.5 w-3.5 text-[#0A66C2]" /> Design
+            </button>
+
+            <button
+              type="button"
               onClick={() => setOrderOpen(true)}
               className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#1D2226] hover:bg-slate-50"
             >
@@ -289,36 +380,29 @@ export default function ResumeBuilderPage({
               <Sparkles className="h-3.5 w-3.5" /> AI Optimize
             </button>
 
+            <button
+              type="button"
+              onClick={() => setAtsOpen(true)}
+              className="inline-flex items-center gap-1 rounded-full border border-[#C6DDF5] bg-[#EDF3F8] px-3 py-1.5 text-xs font-semibold text-[#0A66C2] hover:bg-blue-100"
+            >
+              <Target className="h-3.5 w-3.5" /> ATS {quickAts?.score ?? 0}%
+            </button>
+
             <Link
               href={`/ats?resumeId=${resume.id}`}
               className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#1D2226] hover:bg-slate-50"
             >
-              <ScanSearch className="h-3.5 w-3.5 text-[#0A66C2]" /> ATS Check
+              <ScanSearch className="h-3.5 w-3.5 text-[#0A66C2]" /> Deep ATS
             </Link>
 
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="hidden items-center gap-1 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#1D2226] hover:bg-slate-50 sm:inline-flex"
-            >
-              <Printer className="h-3.5 w-3.5" /> Print
-            </button>
-
-            <button
-              type="button"
-              onClick={handleExportDocx}
-              className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#1D2226] hover:bg-slate-50"
-            >
-              <FileText className="h-3.5 w-3.5" /> DOCX
-            </button>
-
-            <button
-              type="button"
-              onClick={handleExportPdf}
-              className="inline-flex items-center gap-1 rounded-full bg-[#0A66C2] px-4 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-[#004182]"
-            >
-              <Download className="h-3.5 w-3.5" /> Download PDF
-            </button>
+            <ExportMenuButton
+              onDownloadPdf={handleExportPdf}
+              onDownloadDocx={handleExportDocx}
+              onCopyPlainText={handleCopyPlainText}
+              onExportJson={handleExportJson}
+              onImportJsonFile={handleImportJsonFile}
+              onPrint={() => window.print()}
+            />
           </div>
         </div>
 
@@ -379,6 +463,7 @@ export default function ResumeBuilderPage({
                   {resume.ats_safe_mode
                     ? "ATS Strict Mode"
                     : templates.find((t) => t.id === resume.template_id)?.name || resume.template_id}
+                  {quickAts ? ` • ${quickAts.stats.wordCount}w (~${quickAts.stats.estimatedPages}p)` : ""}
                 </span>
               </div>
               <div className="flex items-center gap-1">
@@ -467,6 +552,31 @@ export default function ResumeBuilderPage({
             content: nextContent,
           });
         }}
+      />
+
+      <DesignCustomizeModal
+        open={designOpen}
+        design={resume.content.design || DEFAULT_RESUME_DESIGN}
+        sectionOrder={resume.section_order}
+        atsSafeMode={resume.ats_safe_mode}
+        hasProfilePhoto={Boolean(resume.content.personal_info.profile_photo)}
+        onChangeDesign={(updatedDesign) =>
+          updateResumeState({ content: { ...resume.content, design: updatedDesign } })
+        }
+        onChangeSectionOrder={(order) => updateResumeState({ section_order: order })}
+        onClose={() => setDesignOpen(false)}
+      />
+
+      <QuickATSDrawer
+        open={atsOpen}
+        content={resume.content}
+        targetRole={resume.target_role}
+        jobDescription={jobDescription}
+        onChangeJobDescription={setJobDescription}
+        onAddSkill={(skill) =>
+          updateResumeState({ content: appendSkillToContent(resume.content, skill) })
+        }
+        onClose={() => setAtsOpen(false)}
       />
     </div>
   );

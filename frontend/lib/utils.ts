@@ -1,4 +1,13 @@
-import { ResumeContent } from "@/types";
+import { ResumeContent, ResumeDesignConfig } from "@/types";
+
+export const DEFAULT_RESUME_DESIGN: ResumeDesignConfig = {
+  accent_color: "",
+  font_family: "default",
+  density: "standard",
+  show_photo: true,
+  photo_shape: "circle",
+  hidden_sections: [],
+};
 
 export function uid(prefix = "id"): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 9)}`;
@@ -38,6 +47,7 @@ export function createEmptyResumeContent(): ResumeContent {
       availability: "",
       custom_notes: "",
     },
+    design: { ...DEFAULT_RESUME_DESIGN },
   };
 }
 

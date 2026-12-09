@@ -31,8 +31,8 @@ TEMPLATE_PALETTES: Dict[str, Dict[str, Any]] = {
 }
 
 
-def _decode_circular_avatar(data_url: str, size_px: int = 240) -> Optional[io.BytesIO]:
-    """Decode a base64 image data URL into a crisp circular PNG avatar for PDF headers."""
+def _decode_avatar(data_url: str, shape: str = "circle", size_px: int = 240) -> Optional[io.BytesIO]:
+    """Decode a base64 image data URL into a crisp circular or rounded PNG avatar for PDF headers."""
     if not data_url or not data_url.startswith("data:image/"):
         return None
     try:
@@ -50,7 +50,10 @@ def _decode_circular_avatar(data_url: str, size_px: int = 240) -> Optional[io.By
             )
             mask = PILImage.new("L", (size_px, size_px), 0)
             draw = ImageDraw.Draw(mask)
-            draw.ellipse((0, 0, size_px - 1, size_px - 1), fill=255)
+            if shape == "rounded":
+                draw.rounded_rectangle((0, 0, size_px - 1, size_px - 1), radius=size_px // 5, fill=255)
+            else:
+                draw.ellipse((0, 0, size_px - 1, size_px - 1), fill=255)
             out_img = PILImage.new("RGBA", (size_px, size_px), (255, 255, 255, 0))
             out_img.paste(cropped, (0, 0), mask)
             # Composite onto white background so PDF viewers never render transparent masks black
@@ -105,6 +108,7 @@ def generate_pdf_bytes(
     )
     meta = get_template_or_default(template_id)
     palette = TEMPLATE_PALETTES.get(meta.id, TEMPLATE_PALETTES["modern-professional"])
+    design = content.design
 
     # In ATS-safe mode, force neutral black/navy single-column clean sans-serif without decorative flourishes
     if ats_safe_mode:
@@ -114,14 +118,28 @@ def generate_pdf_bytes(
         center_header = False
     else:
         primary_hex = palette["primary"]
-        accent_hex = palette["accent"]
-        base_font = palette["font"]
+        accent_hex = design.accent_color or palette["accent"]
+        if design.font_family == "serif":
+            base_font = "Times-Roman"
+        elif design.font_family == "sans":
+            base_font = "Helvetica"
+        else:
+            base_font = palette["font"]
         center_header = palette["center_header"]
 
     bold_font = _bold_font(base_font)
     italic_font = _italic_font(base_font)
     pagesize = A4 if paper_size == "A4" else letter
-    margin = 42  # ~0.58 in balanced margins
+
+    if design.density == "compact":
+        margin = 32
+        body_sz, leading_sz, heading_before, item_before = 8.8, 11.5, 6, 3
+    elif design.density == "relaxed":
+        margin = 48
+        body_sz, leading_sz, heading_before, item_before = 10.0, 14.0, 10, 5
+    else:
+        margin = 42
+        body_sz, leading_sz, heading_before, item_before = 9.5, 13.0, 8, 4
 
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
@@ -142,8 +160,8 @@ def generate_pdf_bytes(
         "ResumeName",
         parent=styles["Normal"],
         fontName=bold_font,
-        fontSize=19,
-        leading=23,
+        fontSize=19 if design.density != "compact" else 17.5,
+        leading=23 if design.density != "compact" else 21,
         textColor=_hex_to_rl(primary_hex),
         alignment=align,
         spaceAfter=2,
@@ -152,7 +170,7 @@ def generate_pdf_bytes(
         "ResumeSubtitle",
         parent=styles["Normal"],
         fontName=bold_font,
-        fontSize=10.5,
+        fontSize=10.5 if design.density != "compact" else 9.8,
         leading=14,
         textColor=_hex_to_rl(accent_hex),
         alignment=align,
@@ -162,38 +180,38 @@ def generate_pdf_bytes(
         "ResumeContact",
         parent=styles["Normal"],
         fontName=base_font,
-        fontSize=9,
+        fontSize=9 if design.density != "compact" else 8.5,
         leading=12,
         textColor=colors.HexColor("#475569"),
         alignment=align,
-        spaceAfter=8,
+        spaceAfter=6 if design.density == "compact" else 8,
     )
     heading_style = ParagraphStyle(
         "SectionHeading",
         parent=styles["Normal"],
         fontName=bold_font,
-        fontSize=10.5,
+        fontSize=10.5 if design.density != "compact" else 9.8,
         leading=13,
         textColor=_hex_to_rl(accent_hex if not ats_safe_mode else "#0F172A"),
-        spaceBefore=8,
+        spaceBefore=heading_before,
         spaceAfter=2,
     )
     item_title_style = ParagraphStyle(
         "ItemTitle",
         parent=styles["Normal"],
         fontName=bold_font,
-        fontSize=10,
-        leading=13,
+        fontSize=body_sz + 0.5,
+        leading=leading_sz,
         textColor=colors.HexColor("#0F172A"),
-        spaceBefore=4,
+        spaceBefore=item_before,
         spaceAfter=1,
     )
     item_meta_style = ParagraphStyle(
         "ItemMeta",
         parent=styles["Normal"],
         fontName=italic_font,
-        fontSize=9,
-        leading=12,
+        fontSize=max(8.0, body_sz - 0.5),
+        leading=leading_sz - 1,
         textColor=colors.HexColor("#475569"),
         spaceAfter=2,
     )
@@ -201,17 +219,17 @@ def generate_pdf_bytes(
         "BodyCopy",
         parent=styles["Normal"],
         fontName=base_font,
-        fontSize=9.5,
-        leading=13,
+        fontSize=body_sz,
+        leading=leading_sz,
         textColor=colors.HexColor("#1E293B"),
-        spaceAfter=3,
+        spaceAfter=2 if design.density == "compact" else 3,
     )
     bullet_style = ParagraphStyle(
         "BulletItem",
         parent=body_style,
         leftIndent=12,
         firstLineIndent=-8,
-        spaceAfter=2,
+        spaceAfter=1.5 if design.density == "compact" else 2,
     )
 
     story: List[Any] = []
@@ -220,7 +238,7 @@ def generate_pdf_bytes(
         item for item in [p.email, p.phone, p.location, p.linkedin, p.github, p.portfolio, p.website] if item
     ]
 
-    avatar_buf = None if ats_safe_mode else _decode_circular_avatar(p.profile_photo)
+    avatar_buf = None if (ats_safe_mode or not design.show_photo) else _decode_avatar(p.profile_photo, shape=design.photo_shape)
     if avatar_buf is not None and not center_header:
         header_flowables: List[Any] = [Paragraph(_safe(p.full_name or "Your Name"), name_style)]
         if p.target_title:
@@ -260,6 +278,7 @@ def generate_pdf_bytes(
     story.append(HRFlowable(width="100%", thickness=1.2, color=_hex_to_rl(accent_hex), spaceAfter=6))
 
     order = section_order or list(DEFAULT_SECTION_ORDER)
+    hidden_set = set(design.hidden_sections or [])
 
     def add_section_header(key: str) -> None:
         title = SECTION_HEADINGS.get(key, key.replace("_", " ").upper())
@@ -267,7 +286,7 @@ def generate_pdf_bytes(
         story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#CBD5E1"), spaceAfter=4))
 
     for key in order:
-        if key == "personal_info":
+        if key == "personal_info" or key in hidden_set:
             continue
 
         elif key == "professional_summary" and content.professional_summary.strip():
@@ -389,7 +408,9 @@ def generate_docx_bytes(
     )
     meta = get_template_or_default(template_id)
     palette = TEMPLATE_PALETTES.get(meta.id, TEMPLATE_PALETTES["modern-professional"])
-    accent_rgb = _hex_to_rgb("#0F172A" if ats_safe_mode else palette["accent"])
+    design = content.design
+    accent_hex = "#0F172A" if ats_safe_mode else (design.accent_color or palette["accent"])
+    accent_rgb = _hex_to_rgb(accent_hex)
     primary_rgb = _hex_to_rgb("#0F172A" if ats_safe_mode else palette["primary"])
 
     doc = Document()
@@ -400,14 +421,16 @@ def generate_docx_bytes(
     else:
         section.page_width = Inches(8.5)
         section.page_height = Inches(11.0)
-    section.top_margin = Inches(0.6)
-    section.bottom_margin = Inches(0.6)
-    section.left_margin = Inches(0.65)
-    section.right_margin = Inches(0.65)
+    margin_in = 0.45 if design.density == "compact" else (0.72 if design.density == "relaxed" else 0.6)
+    section.top_margin = Inches(margin_in)
+    section.bottom_margin = Inches(margin_in)
+    section.left_margin = Inches(margin_in + 0.05)
+    section.right_margin = Inches(margin_in + 0.05)
 
     normal_style = doc.styles["Normal"]
-    normal_style.font.name = "Georgia" if (not ats_safe_mode and palette["font"] == "Times-Roman") else "Calibri"
-    normal_style.font.size = Pt(10.5)
+    use_serif = not ats_safe_mode and (design.font_family == "serif" or (design.font_family == "default" and palette["font"] == "Times-Roman"))
+    normal_style.font.name = "Georgia" if use_serif else "Calibri"
+    normal_style.font.size = Pt(9.8 if design.density == "compact" else 10.5)
 
     p = content.personal_info
     align = WD_ALIGN_PARAGRAPH.CENTER if (not ats_safe_mode and palette["center_header"]) else WD_ALIGN_PARAGRAPH.LEFT
@@ -450,8 +473,9 @@ def generate_docx_bytes(
         h_run.font.color.rgb = accent_rgb
 
     order = section_order or list(DEFAULT_SECTION_ORDER)
+    hidden_set = set(design.hidden_sections or [])
     for key in order:
-        if key == "personal_info":
+        if key == "personal_info" or key in hidden_set:
             continue
         elif key == "professional_summary" and content.professional_summary.strip():
             add_heading(key)

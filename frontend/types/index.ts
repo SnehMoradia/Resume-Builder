@@ -144,6 +144,19 @@ export interface AdditionalInfo {
   custom_notes: string;
 }
 
+export type DesignFontFamily = "default" | "sans" | "serif";
+export type DesignDensity = "compact" | "standard" | "relaxed";
+export type DesignPhotoShape = "circle" | "rounded";
+
+export interface ResumeDesignConfig {
+  accent_color: string;
+  font_family: DesignFontFamily;
+  density: DesignDensity;
+  show_photo: boolean;
+  photo_shape: DesignPhotoShape;
+  hidden_sections: SectionKey[];
+}
+
 export interface ResumeContent {
   personal_info: PersonalInfo;
   professional_summary: string;
@@ -155,6 +168,7 @@ export interface ResumeContent {
   achievements: AchievementItem[];
   languages: LanguageItem[];
   additional_info: AdditionalInfo;
+  design?: ResumeDesignConfig;
 }
 
 export interface Resume {

@@ -76,8 +76,9 @@ def resume_content_to_text(
     if header_lines:
         chunks.append("\n".join(header_lines))
 
+    hidden = set(content.design.hidden_sections or [])
     for key in order:
-        if key == "personal_info":
+        if key == "personal_info" or key in hidden:
             continue
         elif key == "professional_summary" and content.professional_summary.strip():
             chunks.append(f"{SECTION_HEADINGS[key]}\n{content.professional_summary.strip()}")
